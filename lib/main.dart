@@ -17,7 +17,7 @@ class RahmoonApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF087E70),
         ),
-        textTheme: GoogleFonts.cairoTextTheme(),
+        textTheme: ThemeData.light().textTheme,
         useMaterial3: true,
       ),
       home: const HomePage(),
