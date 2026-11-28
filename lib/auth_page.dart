@@ -129,7 +129,7 @@ class _AuthPageState extends State<AuthPage> {
                     field(email, 'البريد الإلكتروني',
                       type: TextInputType.emailAddress),
                     field(password, 'كلمة المرور', secret: true),
-                ],
+                ],,
                 const SizedBox(height: 15),
                 SizedBox(
                   width: double.infinity,
@@ -144,13 +144,12 @@ class _AuthPageState extends State<AuthPage> {
                   TextButton(
                     onPressed: () =>
                         setState(() => loginMode = !loginMode),
-                      child: const Text('التبديل بين تسجيل الدخول وإنشاء حساب'),
+          child: const Text('Switch login or create account'),
                   ),
               ],
             ),
           ),
         ),
-      ),
     );
   }
 }
