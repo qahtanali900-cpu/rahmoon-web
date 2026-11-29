@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_page.dart';
+import 'profile_access.dart';
 import 'reset_password_page.dart';
 
 const _defaultSupabaseUrl = 'https://iszkmesrxfouugloasbg.supabase.co';
@@ -346,6 +347,10 @@ class _RahmoonAppState extends State<RahmoonApp> {
   @override
   Widget build(BuildContext context) {
     final recoveryFlow = widget.recoveryFlow;
+    Session? session;
+    if (widget.configurationError == null && !recoveryFlow.recoveryMode) {
+      session = Supabase.instance.client.auth.currentSession;
+    }
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'رحمون ويب',
@@ -366,9 +371,12 @@ class _RahmoonAppState extends State<RahmoonApp> {
               onPasswordUpdated: recoveryFlow.onPasswordUpdated,
               onFinished: recoveryFlow.finishRecovery,
             )
-          : Supabase.instance.client.auth.currentSession == null
+          : session == null
           ? const AuthPage()
-          : const HomePage(),
+          : HomePage(
+              profileAccess: ProfileAccess(Supabase.instance.client),
+              userId: session.user.id,
+            ),
     );
   }
 }
@@ -420,7 +428,14 @@ class _ConfigurationRequiredPage extends StatelessWidget {
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({
+    super.key,
+    required this.profileAccess,
+    required this.userId,
+  });
+
+  final ProfileAccess profileAccess;
+  final String userId;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -428,11 +443,117 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int selectedIndex = 0;
+  int _profileAccessRequestId = 0;
+  ProfileAccessResult? profileAccessResult;
+  bool _isLoadingProfileAccess = true;
+  String? _profileAccessError;
 
   final titles = ['المحادثات', 'الحالات', 'الإعدادات'];
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(_loadProfileAccess());
+  }
+
+  @override
+  void didUpdateWidget(covariant HomePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userId == widget.userId) return;
+
+    profileAccessResult = null;
+    _isLoadingProfileAccess = true;
+    _profileAccessError = null;
+    unawaited(_loadProfileAccess());
+  }
+
+  Future<void> _loadProfileAccess({bool retry = false}) async {
+    final requestId = ++_profileAccessRequestId;
+    final userId = widget.userId;
+    if (retry) {
+      setState(() {
+        _isLoadingProfileAccess = true;
+        _profileAccessError = null;
+      });
+    }
+
+    try {
+      final result = await widget.profileAccess
+          .load(userId)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted ||
+          requestId != _profileAccessRequestId ||
+          widget.userId != userId) {
+        return;
+      }
+      setState(() {
+        profileAccessResult = result;
+        _isLoadingProfileAccess = false;
+      });
+    } catch (error) {
+      debugPrint('Failed to load profile access: ${error.runtimeType}');
+      if (!mounted ||
+          requestId != _profileAccessRequestId ||
+          widget.userId != userId) {
+        return;
+      }
+      setState(() {
+        profileAccessResult = null;
+        _isLoadingProfileAccess = false;
+        _profileAccessError =
+            'تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.';
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_isLoadingProfileAccess) {
+      return Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                const Text('جارٍ تحميل الملف الشخصي والصلاحيات...'),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (_profileAccessError != null) {
+      return Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _profileAccessError!,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () => _loadProfileAccess(retry: true),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('إعادة المحاولة'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(

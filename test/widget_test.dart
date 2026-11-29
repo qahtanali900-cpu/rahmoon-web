@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rahmoon_web/auth_page.dart';
 import 'package:rahmoon_web/main.dart';
+import 'package:rahmoon_web/profile_access.dart';
 import 'package:rahmoon_web/reset_password_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -149,6 +150,20 @@ class _FakeRecoveryPasswordAuth implements RecoveryPasswordAuth {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('shows configuration error before Supabase is initialized', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      RahmoonApp(
+        recoveryFlow: RecoveryFlowState(),
+        configurationError: 'إعداد ناقص للاختبار.',
+      ),
+    );
+
+    expect(find.text('رحمون ويب'), findsOneWidget);
+    expect(find.text('إعداد ناقص للاختبار.'), findsOneWidget);
+  });
+
   testWidgets('shows Arabic email and phone registration modes', (
     WidgetTester tester,
   ) async {
@@ -170,6 +185,303 @@ void main() {
 
     expect(find.text('إرسال طلب التسجيل'), findsOneWidget);
     expect(find.textContaining('سيبقى الطلب قيد المراجعة'), findsOneWidget);
+  });
+
+  testWidgets('ignores a stale profile load after switching A to B to A', (
+    WidgetTester tester,
+  ) async {
+    final oldRoleRequestStarted = Completer<void>();
+    final releaseOldRoleRequest = Completer<http.Response>();
+    final bProfileRequestStarted = Completer<void>();
+    final latestAProfileRequestStarted = Completer<void>();
+    var aRoleRequestCount = 0;
+    late http.Request oldRoleRequest;
+    final testClient = _createTestSupabaseClient((request) async {
+      if (request.url.path.endsWith('/user_roles')) {
+        final userId = request.url.queryParameters['user_id'];
+        if (userId == 'eq.user-a') {
+          aRoleRequestCount++;
+          if (aRoleRequestCount == 1) {
+            oldRoleRequest = request;
+            oldRoleRequestStarted.complete();
+            return releaseOldRoleRequest.future;
+          }
+        }
+        return http.Response(
+          jsonEncode({'role': 'user'}),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      final userId = request.url.queryParameters['id'];
+      if (userId == 'eq.user-b' && !bProfileRequestStarted.isCompleted) {
+        bProfileRequestStarted.complete();
+      }
+      if (userId == 'eq.user-a' &&
+          aRoleRequestCount == 2 &&
+          !latestAProfileRequestStarted.isCompleted) {
+        latestAProfileRequestStarted.complete();
+      }
+      return http.Response(
+        jsonEncode({'id': userId?.substring(3), 'display_name': 'Test'}),
+        200,
+        request: request,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    var userId = 'user-a';
+    late StateSetter updateHomePage;
+
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              updateHomePage = setState;
+              return HomePage(
+                profileAccess: ProfileAccess(testClient.client),
+                userId: userId,
+              );
+            },
+          ),
+        ),
+      );
+      await oldRoleRequestStarted.future.timeout(const Duration(seconds: 2));
+
+      updateHomePage(() => userId = 'user-b');
+      await tester.pump();
+      await bProfileRequestStarted.future.timeout(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      updateHomePage(() => userId = 'user-a');
+      await tester.pump();
+      await latestAProfileRequestStarted.future.timeout(
+        const Duration(seconds: 2),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+
+      releaseOldRoleRequest.complete(
+        http.Response(
+          jsonEncode({'message': 'Old request failed'}),
+          500,
+          request: oldRoleRequest,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+      expect(
+        find.text(
+          'تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.',
+        ),
+        findsNothing,
+      );
+    } finally {
+      if (!releaseOldRoleRequest.isCompleted) {
+        releaseOldRoleRequest.complete(
+          http.Response(
+            jsonEncode({'message': 'Old request cancelled'}),
+            500,
+            request: oldRoleRequest,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _disposeTestSupabaseClient(testClient);
+    }
+  });
+
+  testWidgets('shows profile access error after the 20-second timeout', (
+    WidgetTester tester,
+  ) async {
+    final roleRequestStarted = Completer<void>();
+    final releaseRoleRequest = Completer<http.Response>();
+    final testClient = _createTestSupabaseClient((request) async {
+      if (request.url.path.endsWith('/user_roles')) {
+        roleRequestStarted.complete();
+        return releaseRoleRequest.future;
+      }
+      return http.Response(
+        jsonEncode({'id': 'user-a', 'display_name': 'Test'}),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomePage(
+            profileAccess: ProfileAccess(testClient.client),
+            userId: 'user-a',
+          ),
+        ),
+      );
+      await roleRequestStarted.future.timeout(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+
+      expect(
+        find.text('تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.'),
+        findsOneWidget,
+      );
+      expect(find.text('إعادة المحاولة'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    } finally {
+      if (!releaseRoleRequest.isCompleted) {
+        releaseRoleRequest.complete(
+          http.Response(
+            jsonEncode({'role': 'admin'}),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+      }
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _disposeTestSupabaseClient(testClient);
+    }
+  });
+
+  testWidgets('ignores a late result after timeout and retry', (
+    WidgetTester tester,
+  ) async {
+    final oldRoleRequestStarted = Completer<void>();
+    final releaseOldRoleRequest = Completer<http.Response>();
+    final retryRoleRequestStarted = Completer<void>();
+    final retryProfileRequestStarted = Completer<void>();
+    final oldProfileRequestStarted = Completer<void>();
+    final releaseOldProfileRequest = Completer<http.Response>();
+    var roleRequestCount = 0;
+    var profileRequestCount = 0;
+    http.Request? oldRoleHttpRequest;
+    http.Request? oldProfileHttpRequest;
+    final testClient = _createTestSupabaseClient((request) async {
+      if (request.url.path.endsWith('/user_roles')) {
+        roleRequestCount++;
+        if (roleRequestCount == 1) {
+          oldRoleHttpRequest = request;
+          oldRoleRequestStarted.complete();
+          return releaseOldRoleRequest.future;
+        }
+        retryRoleRequestStarted.complete();
+        return http.Response(
+          jsonEncode({'role': 'user'}),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+
+      profileRequestCount++;
+      if (profileRequestCount == 1) {
+        retryProfileRequestStarted.complete();
+        return http.Response(
+          jsonEncode({'id': 'user-a', 'display_name': 'Current account'}),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      oldProfileHttpRequest = request;
+      oldProfileRequestStarted.complete();
+      return releaseOldProfileRequest.future;
+    });
+
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomePage(
+            profileAccess: ProfileAccess(testClient.client),
+            userId: 'user-a',
+          ),
+        ),
+      );
+      await oldRoleRequestStarted.future.timeout(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(
+        find.text('تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('إعادة المحاولة'));
+      await tester.pump();
+      await retryRoleRequestStarted.future.timeout(
+        const Duration(seconds: 2),
+      );
+      await retryProfileRequestStarted.future.timeout(
+        const Duration(seconds: 2),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+      dynamic homeState = tester.state(find.byType(HomePage));
+      expect(
+        homeState.profileAccessResult.profile['display_name'],
+        'Current account',
+      );
+      expect(homeState.profileAccessResult.isAdmin, isFalse);
+
+      releaseOldRoleRequest.complete(
+        http.Response(
+          jsonEncode({'role': 'admin'}),
+          200,
+          request: oldRoleHttpRequest!,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await oldProfileRequestStarted.future.timeout(
+        const Duration(seconds: 2),
+      );
+      releaseOldProfileRequest.complete(
+        http.Response(
+          jsonEncode({'id': 'user-a', 'display_name': 'Stale account'}),
+          200,
+          request: oldProfileHttpRequest!,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      homeState = tester.state(find.byType(HomePage));
+      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+      expect(
+        homeState.profileAccessResult.profile['display_name'],
+        'Current account',
+      );
+      expect(homeState.profileAccessResult.isAdmin, isFalse);
+    } finally {
+      if (!releaseOldRoleRequest.isCompleted && oldRoleHttpRequest != null) {
+        releaseOldRoleRequest.complete(
+          http.Response(
+            jsonEncode({'role': 'admin'}),
+            200,
+            request: oldRoleHttpRequest,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+      }
+      if (!releaseOldProfileRequest.isCompleted &&
+          oldProfileHttpRequest != null) {
+        releaseOldProfileRequest.complete(
+          http.Response(
+            jsonEncode({'id': 'user-a', 'display_name': 'Stale account'}),
+            200,
+            request: oldProfileHttpRequest,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+      }
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _disposeTestSupabaseClient(testClient);
+    }
   });
 
   testWidgets('email signup uses app callback and assigns no role', (
