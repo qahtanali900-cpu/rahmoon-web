@@ -118,7 +118,7 @@ class _RahmoonAppState extends State<RahmoonApp> {
     });
   }
 
-  Future<void> _handleRecoveryUri(Uri? uri) async {
+  void _handleRecoveryUri(Uri? uri) {
     if (!mounted || uri == null) return;
     if (uri.scheme != 'rahmoon' ||
         uri.host != 'auth' ||
@@ -130,16 +130,6 @@ class _RahmoonAppState extends State<RahmoonApp> {
       _recoveryMode = true;
       _recoveryError = null;
     });
-
-    try {
-      await Supabase.instance.client.auth.getSessionFromUrl(uri);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _recoveryMode = true;
-        _recoveryError = 'رابط استعادة كلمة المرور غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً.';
-      });
-    }
   }
 
   void _finishPasswordRecovery() {
