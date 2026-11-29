@@ -1,48 +1,97 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http/http.dart' show ClientException;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-const recoveryRedirectUri = 'rahmoon://auth/reset-password';
+const _nativeEmailConfirmationRedirectUri = 'rahmoon://auth/confirm-email';
+const _nativePasswordRecoveryRedirectUri = 'rahmoon://auth/reset-password';
+
+String _authRedirectUri(String nativeRedirectUri) => kIsWeb
+    ? Uri.base.replace(query: '', fragment: '').toString()
+    : nativeRedirectUri;
+
+String get emailConfirmationRedirectUri =>
+    _authRedirectUri(_nativeEmailConfirmationRedirectUri);
+
+String get passwordRecoveryRedirectUri =>
+    _authRedirectUri(_nativePasswordRecoveryRedirectUri);
 
 String authErrorMessage(Object error) {
-  if (error is TimeoutException) {
-    return 'انتهت مهلة الاتصال بالخدمة. تحقق من الإنترنت وحاول مجدداً.';
-  }
-  if (error is SocketException) {
-    return 'تعذر الاتصال بالشبكة. تحقق من الإنترنت وحاول مجدداً.';
+  if (_isConnectionFailure(error)) {
+    return _withAuthErrorDetails(
+      'تعذر الاتصال بخدمة المصادقة. تحقق من الإنترنت وحاول مجدداً.',
+      error,
+    );
   }
   if (error is AuthException) {
     final code = (error.code ?? '').toLowerCase();
     final message = error.message.toLowerCase();
+    String? localizedMessage;
 
-    if (code == 'invalid_credentials' ||
-        message.contains('invalid login credentials')) {
-      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
-    }
-    if (code == 'email_not_confirmed' ||
-        message.contains('email not confirmed')) {
-      return 'يرجى تأكيد البريد الإلكتروني قبل تسجيل الدخول.';
-    }
-    if (code == 'user_already_exists' ||
-        message.contains('user already registered') ||
-        message.contains('already registered')) {
-      return 'هذا البريد مسجل مسبقاً. سجّل الدخول أو استخدم استعادة كلمة المرور.';
-    }
-    if (code == 'email_address_invalid' || message.contains('invalid email')) {
-      return 'صيغة البريد الإلكتروني غير صحيحة.';
-    }
-    if (code == 'over_email_send_rate_limit' ||
-        message.contains('email rate limit')) {
-      return 'تم إرسال عدة طلبات مؤخراً. انتظر قليلاً ثم حاول مجدداً.';
-    }
-    if (code == 'otp_expired' ||
+    if (error is AuthWeakPasswordException || code == 'weak_password') {
+      final serverMessage = _safeAuthErrorMessage(error.message);
+      localizedMessage =
+          'رفضت الخدمة كلمة المرور لأنها لا تستوفي متطلبات الأمان. '
+          'اختر كلمة مرور أخرى وحاول مجدداً.'
+          '${serverMessage.isEmpty ? '' : ' تفصيل الخدمة: $serverMessage'}';
+    } else if (error is AuthSessionMissingException ||
+        code == 'session_expired' ||
+        code == 'session_missing' ||
+        code == 'session_not_found' ||
+        code == 'otp_expired' ||
+        code == 'bad_jwt' ||
+        code == 'invalid_jwt' ||
+        code == 'invalid_token' ||
+        code == 'token_expired' ||
         code == 'invalid_grant' ||
         message.contains('expired') ||
+        message.contains('invalid jwt') ||
+        message.contains('invalid token') ||
         message.contains('invalid or expired')) {
-      return 'رابط الاستعادة غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً.';
+      localizedMessage =
+          'جلسة الاستعادة غير متاحة أو انتهت صلاحيتها. اطلب رابطاً جديداً.';
+    } else if (code == 'invalid_credentials' ||
+        message.contains('invalid login credentials')) {
+      localizedMessage = 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+    } else if (code == 'email_not_confirmed' ||
+        message.contains('email not confirmed')) {
+      localizedMessage = 'يرجى تأكيد البريد الإلكتروني قبل تسجيل الدخول.';
+    } else if (code == 'user_already_exists' ||
+        message.contains('user already registered') ||
+        message.contains('already registered')) {
+      localizedMessage =
+          'هذا البريد مسجل مسبقاً. سجّل الدخول أو استخدم استعادة كلمة المرور.';
+    } else if (code == 'email_address_invalid' ||
+        message.contains('invalid email')) {
+      localizedMessage = 'صيغة البريد الإلكتروني غير صحيحة.';
+    } else if (code == 'over_email_send_rate_limit' ||
+        message.contains('email rate limit') ||
+        error.statusCode == '429') {
+      localizedMessage =
+          'تم تجاوز حد الطلبات مؤقتاً. انتظر قليلاً ثم حاول مجدداً.';
+    } else if (_hasServerErrorStatus(error)) {
+      localizedMessage =
+          'حدث خطأ في خادم المصادقة. حاول مجدداً لاحقاً، وإذا تكرر '
+          'فالرجاء تزويد الدعم بتفاصيل الخطأ الظاهرة. '
+          'تفصيل الخادم: ${_safeAuthErrorMessage(error.message)}';
+    } else if (_hasClientErrorStatus(error)) {
+      localizedMessage =
+          'رفضت خدمة المصادقة الطلب. تفصيل الخادم: '
+          '${_safeAuthErrorMessage(error.message)}';
     }
+
+    if (localizedMessage != null) {
+      return _withAuthErrorDetails(localizedMessage, error);
+    }
+
+    final serverMessage = _safeAuthErrorMessage(error.message);
+    final fallbackMessage = serverMessage.isEmpty
+        ? 'رفضت خدمة المصادقة الطلب. لم يتوفر تفسير إضافي.'
+        : 'رفضت خدمة المصادقة الطلب. تفصيل الخادم: $serverMessage';
+    return _withAuthErrorDetails(fallbackMessage, error);
   }
 
   final fallback = error.toString().toLowerCase();
@@ -64,15 +113,102 @@ String authErrorMessage(Object error) {
   return 'تعذّر إتمام العملية. حاول مجدداً أو تحقق من الاتصال.';
 }
 
+bool _isConnectionFailure(Object error) {
+  if (error is TimeoutException ||
+      error is SocketException ||
+      error is HttpException ||
+      error is ClientException ||
+      error is AuthRetryableFetchException) {
+    return true;
+  }
+  return error is AuthUnknownException &&
+      (error.originalError is SocketException ||
+          error.originalError is HttpException ||
+          error.originalError is ClientException ||
+          error.originalError is TimeoutException);
+}
+
+bool _hasServerErrorStatus(AuthException error) {
+  final statusCode = int.tryParse(error.statusCode ?? '');
+  return statusCode != null && statusCode >= 500 && statusCode <= 599;
+}
+
+bool _hasClientErrorStatus(AuthException error) {
+  final statusCode = int.tryParse(error.statusCode ?? '');
+  return statusCode != null && statusCode >= 400 && statusCode <= 499;
+}
+
+String _withAuthErrorDetails(String message, Object error) {
+  if (error is! AuthException) return message;
+
+  final details = <String>[];
+  final code = error.code;
+  if (code != null && RegExp(r'^[a-z][a-z0-9_]{0,47}$').hasMatch(code)) {
+    details.add('رمز الخطأ: $code');
+  }
+  final statusCode = int.tryParse(error.statusCode ?? '');
+  if (statusCode != null && statusCode >= 100 && statusCode <= 599) {
+    details.add('HTTP: $statusCode');
+  }
+  return details.isEmpty ? message : '$message (${details.join('، ')})';
+}
+
+String _safeAuthErrorMessage(String message) {
+  return message
+      .replaceAll(
+        RegExp(
+          r'''\b(password|passwd|access[_ -]?token|refresh[_ -]?token|secret|authorization)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)''',
+          caseSensitive: false,
+        ),
+        r'$1=[محذوف]',
+      )
+      .replaceAll(
+        RegExp(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', caseSensitive: false),
+        'Bearer [محذوف]',
+      )
+      .replaceAll(
+        RegExp(r'https?://[^\s]+', caseSensitive: false),
+        '[رابط محذوف]',
+      )
+      .replaceAll(
+        RegExp(r'\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b'),
+        '[رمز محذوف]',
+      )
+      .replaceAll(RegExp(r'[\r\n\t]+'), ' ')
+      .trim();
+}
+
+void logAuthFailure(String operation, Object error) {
+  final type = error.runtimeType.toString().replaceAll(
+    RegExp(r'[^A-Za-z0-9_]'),
+    '',
+  );
+  final rawCode = error is AuthException ? error.code : null;
+  final code =
+      rawCode != null && RegExp(r'^[a-z][a-z0-9_]{0,47}$').hasMatch(rawCode)
+      ? rawCode
+      : null;
+  final statusCode = error is AuthException
+      ? int.tryParse(error.statusCode ?? '')
+      : null;
+  debugPrint(
+    '$operation failed: type=$type'
+    '${code == null || code.isEmpty ? '' : ', code=$code'}'
+    '${statusCode == null ? '' : ', statusCode=$statusCode'}',
+  );
+}
+
 class AuthPage extends StatefulWidget {
-  const AuthPage({super.key});
+  const AuthPage({super.key, this.client});
+
+  final SupabaseClient? client;
 
   @override
   State<AuthPage> createState() => _AuthPageState();
 }
 
 class _AuthPageState extends State<AuthPage> {
-  SupabaseClient get db => Supabase.instance.client;
+  SupabaseClient get db => widget.client ?? Supabase.instance.client;
   final name = TextEditingController();
   final username = TextEditingController();
   final email = TextEditingController();
@@ -100,12 +236,8 @@ class _AuthPageState extends State<AuthPage> {
         message('أدخل بريداً إلكترونياً صحيحاً.');
         return;
       }
-      if (password.text.isEmpty || (!loginMode && password.text.length < 6)) {
-        message(
-          loginMode
-              ? 'أدخل كلمة المرور.'
-              : 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.',
-        );
+      if (password.text.isEmpty) {
+        message('أدخل كلمة المرور.');
         return;
       }
     } else if (phone.text.trim().isEmpty ||
@@ -134,6 +266,7 @@ class _AuthPageState extends State<AuthPage> {
         final response = await db.auth.signUp(
           email: email.text.trim(),
           password: password.text,
+          emailRedirectTo: emailConfirmationRedirectUri,
           data: {
             'username': username.text.trim(),
             'display_name': name.text.trim(),
@@ -163,7 +296,7 @@ class _AuthPageState extends State<AuthPage> {
     try {
       await db.auth.resetPasswordForEmail(
         emailValue,
-        redirectTo: recoveryRedirectUri,
+        redirectTo: passwordRecoveryRedirectUri,
       );
       if (mounted) {
         message('تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.');

@@ -3,15 +3,54 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_page.dart';
 
+abstract interface class RecoveryPasswordAuth {
+  Future<Session?> getSession();
+
+  Session? get currentSession;
+
+  Future<void> updateUser(String password);
+
+  Future<void> signOut();
+}
+
+class _SupabaseRecoveryPasswordAuth implements RecoveryPasswordAuth {
+  _SupabaseRecoveryPasswordAuth()
+    : _auth = Supabase.instance.client.auth;
+
+  final GoTrueClient _auth;
+
+  @override
+  Future<Session?> getSession() => _auth.getSession();
+
+  @override
+  Session? get currentSession => _auth.currentSession;
+
+  @override
+  Future<void> updateUser(String password) async {
+    await _auth.updateUser(UserAttributes(password: password));
+  }
+
+  @override
+  Future<void> signOut() => _auth.signOut();
+}
+
 class ResetPasswordPage extends StatefulWidget {
   const ResetPasswordPage({
     super.key,
     required this.onFinished,
+    this.recoverySession,
+    this.isRecoverySession,
+    this.onPasswordUpdated,
     this.initialError,
+    this.auth,
   });
 
   final VoidCallback onFinished;
+  final Session? recoverySession;
+  final Future<bool> Function(Session session)? isRecoverySession;
+  final VoidCallback? onPasswordUpdated;
   final String? initialError;
+  final RecoveryPasswordAuth? auth;
 
   @override
   State<ResetPasswordPage> createState() => _ResetPasswordPageState();
@@ -32,16 +71,42 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
   }
 
   @override
+  void didUpdateWidget(covariant ResetPasswordPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialError != oldWidget.initialError) {
+      _error = widget.initialError;
+    }
+  }
+
+  @override
   void dispose() {
     _password.dispose();
     _confirmation.dispose();
     super.dispose();
   }
 
+  void _rejectUnavailableRecoverySession() {
+    debugPrint(
+      'Password update blocked: reason=recovery_session_unavailable',
+    );
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _error = 'جلسة الاستعادة غير متاحة أو انتهت صلاحيتها. اطلب رابطاً جديداً.';
+    });
+  }
+
   Future<void> updatePassword() async {
-    if (_password.text.length < 6) {
+    final recoverySession = widget.recoverySession;
+    if (recoverySession == null) {
       setState(() {
-        _error = 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.';
+        _error = 'جلسة الاستعادة غير متاحة أو انتهت صلاحيتها. اطلب رابطاً جديداً.';
+      });
+      return;
+    }
+    if (_password.text.isEmpty) {
+      setState(() {
+        _error = 'أدخل كلمة المرور الجديدة.';
       });
       return;
     }
@@ -58,10 +123,33 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
     });
 
     try {
-      await Supabase.instance.client.auth.updateUser(
-        UserAttributes(password: _password.text),
-      );
+      final auth = widget.auth ?? _SupabaseRecoveryPasswordAuth();
+      final session = await auth.getSession();
+      if (!mounted) return;
+      final currentSession = auth.currentSession;
+      if (session == null ||
+          session.isExpired ||
+          currentSession?.accessToken != session.accessToken ||
+          currentSession?.user.id != session.user.id) {
+        _rejectUnavailableRecoverySession();
+        return;
+      }
+
+      final isRecoverySession =
+          await (widget.isRecoverySession?.call(session) ??
+              Future<bool>.value(false));
+      if (!mounted) return;
+      final latestSession = auth.currentSession;
+      if (!isRecoverySession ||
+          session.isExpired ||
+          latestSession?.accessToken != session.accessToken ||
+          latestSession?.user.id != session.user.id) {
+        _rejectUnavailableRecoverySession();
+        return;
+      }
+      await auth.updateUser(_password.text);
     } catch (error) {
+      logAuthFailure('Password update', error);
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -70,11 +158,12 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
       return;
     }
 
+    widget.onPasswordUpdated?.call();
     var signOutFailed = false;
     try {
-      await Supabase.instance.client.auth.signOut();
-    } catch (error, stackTrace) {
-      debugPrint('Sign out after password update failed: $error\n$stackTrace');
+      await (widget.auth ?? _SupabaseRecoveryPasswordAuth()).signOut();
+    } catch (error) {
+      logAuthFailure('Sign out after password update', error);
       signOutFailed = true;
     }
     if (!mounted) return;
@@ -110,6 +199,8 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
                       message: widget.initialError!,
                       onFinished: widget.onFinished,
                     )
+                  : widget.recoverySession == null
+                  ? _RecoveryPendingView(onFinished: widget.onFinished)
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -168,6 +259,35 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RecoveryPendingView extends StatelessWidget {
+  const _RecoveryPendingView({required this.onFinished});
+
+  final VoidCallback onFinished;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        const CircularProgressIndicator(),
+        const SizedBox(height: 16),
+        const Text(
+          'جارٍ التحقق من رابط الاستعادة...',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 17),
+        ),
+        const SizedBox(height: 24),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: onFinished,
+            child: const Text('العودة إلى تسجيل الدخول'),
+          ),
+        ),
+      ],
     );
   }
 }
