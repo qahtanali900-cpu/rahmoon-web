@@ -187,6 +187,44 @@ void main() {
     expect(find.textContaining('سيبقى الطلب قيد المراجعة'), findsOneWidget);
   });
 
+  testWidgets(
+    'does not use context after phone registration page is disposed',
+    (WidgetTester tester) async {
+      final requestStarted = Completer<void>();
+      final response = Completer<http.Response>();
+      final testClient = _createTestSupabaseClient((_) async {
+        requestStarted.complete();
+        return response.future;
+      });
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(home: AuthPage(client: testClient.client)),
+        );
+        await tester.tap(find.text('رقم الهاتف'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).at(0), 'Test User');
+        await tester.enterText(find.byType(TextField).at(1), 'test-user');
+        await tester.enterText(find.byType(TextField).at(2), '+15555550123');
+        await tester.tap(find.text('إرسال طلب التسجيل'));
+        await tester.pump();
+        await requestStarted.future.timeout(const Duration(seconds: 2));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        response.complete(http.Response('', 201));
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+      } finally {
+        if (!response.isCompleted) {
+          response.complete(http.Response('', 201));
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _disposeTestSupabaseClient(testClient);
+      }
+    },
+  );
+
   testWidgets('shows the system admin badge only for admin users', (
     WidgetTester tester,
   ) async {
@@ -231,6 +269,79 @@ void main() {
 
     await expectAdminBadge(true);
     await expectAdminBadge(false);
+  });
+
+  testWidgets('shows real-data empty states and account settings', (
+    WidgetTester tester,
+  ) async {
+    final testClient = _createTestSupabaseClient((request) async {
+      if (request.url.path.endsWith('/user_roles')) {
+        return http.Response(
+          jsonEncode({'role': 'user'}),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response(
+        jsonEncode({'id': 'user-id', 'display_name': 'Rahmon User'}),
+        200,
+        request: request,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomePage(
+            profileAccess: ProfileAccess(testClient.client),
+            userId: 'user-id',
+            userEmail: 'rahmon@example.test',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('رحمون ويب'), findsOneWidget);
+      expect(find.text('لا توجد محادثات بعد'), findsOneWidget);
+      expect(
+        find.textContaining('ستظهر محادثاتك هنا عند تفعيلها.'),
+        findsOneWidget,
+      );
+      expect(find.text('Rahmon User'), findsNothing);
+
+      await tester.tap(find.text('محادثة جديدة'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('خدمة المحادثات وجهات الاتصال غير مفعّلة'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('حسنًا'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('الحالات'));
+      await tester.pumpAndSettle();
+      expect(find.text('لا توجد حالات بعد'), findsOneWidget);
+      expect(find.textContaining('لن نعرض محتوى تجريبيًا'), findsOneWidget);
+
+      await tester.tap(find.text('المكالمات'));
+      await tester.pumpAndSettle();
+      expect(find.text('المكالمات غير متاحة بعد'), findsOneWidget);
+      expect(
+        find.textContaining('لا توجد سجلات مكالمات حقيقية'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('الإعدادات'));
+      await tester.pumpAndSettle();
+      expect(find.text('Rahmon User'), findsOneWidget);
+      expect(find.text('rahmon@example.test'), findsOneWidget);
+      expect(find.text('تسجيل الخروج'), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _disposeTestSupabaseClient(testClient);
+    }
   });
 
   testWidgets('ignores a stale profile load after switching A to B to A', (
@@ -308,7 +419,7 @@ void main() {
         const Duration(seconds: 2),
       );
       await tester.pumpAndSettle();
-      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+      expect(find.text('لا توجد محادثات بعد'), findsOneWidget);
 
       releaseOldRoleRequest.complete(
         http.Response(
@@ -320,7 +431,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+      expect(find.text('لا توجد محادثات بعد'), findsOneWidget);
       expect(
         find.text(
           'تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.',
@@ -374,7 +485,9 @@ void main() {
       await tester.pump();
 
       expect(
-        find.text('تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.'),
+        find.text(
+          'تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.',
+        ),
         findsOneWidget,
       );
       expect(find.text('إعادة المحاولة'), findsOneWidget);
@@ -453,20 +566,20 @@ void main() {
       await tester.pump(const Duration(seconds: 20));
       await tester.pump();
       expect(
-        find.text('تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.'),
+        find.text(
+          'تعذّر تحميل بيانات الحساب. تحقق من الاتصال ثم أعد المحاولة.',
+        ),
         findsOneWidget,
       );
 
       await tester.tap(find.text('إعادة المحاولة'));
       await tester.pump();
-      await retryRoleRequestStarted.future.timeout(
-        const Duration(seconds: 2),
-      );
+      await retryRoleRequestStarted.future.timeout(const Duration(seconds: 2));
       await retryProfileRequestStarted.future.timeout(
         const Duration(seconds: 2),
       );
       await tester.pumpAndSettle();
-      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+      expect(find.text('لا توجد محادثات بعد'), findsOneWidget);
       dynamic homeState = tester.state(find.byType(HomePage));
       expect(
         homeState.profileAccessResult.profile['display_name'],
@@ -482,9 +595,7 @@ void main() {
           headers: {'content-type': 'application/json'},
         ),
       );
-      await oldProfileRequestStarted.future.timeout(
-        const Duration(seconds: 2),
-      );
+      await oldProfileRequestStarted.future.timeout(const Duration(seconds: 2));
       releaseOldProfileRequest.complete(
         http.Response(
           jsonEncode({'id': 'user-a', 'display_name': 'Stale account'}),
@@ -496,7 +607,7 @@ void main() {
       await tester.pumpAndSettle();
 
       homeState = tester.state(find.byType(HomePage));
-      expect(find.text('المحادثات ستظهر هنا'), findsOneWidget);
+      expect(find.text('لا توجد محادثات بعد'), findsOneWidget);
       expect(
         homeState.profileAccessResult.profile['display_name'],
         'Current account',

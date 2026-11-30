@@ -255,13 +255,15 @@ class _AuthPageState extends State<AuthPage> {
           'username': username.text.trim(),
           'display_name': name.text.trim(),
         });
+        if (!mounted) return;
         message('تم إرسال طلب التسجيل، وسيبقى قيد مراجعة الإدارة.');
       } else if (loginMode) {
         await db.auth.signInWithPassword(
           email: email.text.trim(),
           password: password.text,
         );
-        if (mounted) message('تم تسجيل الدخول بنجاح.');
+        if (!mounted) return;
+        message('تم تسجيل الدخول بنجاح.');
       } else {
         final response = await db.auth.signUp(
           email: email.text.trim(),
@@ -272,6 +274,7 @@ class _AuthPageState extends State<AuthPage> {
             'display_name': name.text.trim(),
           },
         );
+        if (!mounted) return;
         if (response.session == null) {
           message('تم إنشاء طلب الحساب. افتح رسالة تأكيد البريد الإلكتروني.');
         } else {
@@ -279,7 +282,7 @@ class _AuthPageState extends State<AuthPage> {
         }
       }
     } catch (e) {
-      message(authErrorMessage(e));
+      if (mounted) message(authErrorMessage(e));
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -302,7 +305,7 @@ class _AuthPageState extends State<AuthPage> {
         message('تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.');
       }
     } catch (e) {
-      message(authErrorMessage(e));
+      if (mounted) message(authErrorMessage(e));
     } finally {
       if (mounted) setState(() => loading = false);
     }

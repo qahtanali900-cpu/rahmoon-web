@@ -27,7 +27,7 @@ class ProfileAccess {
         .maybeSingle();
     final profile = await _client
         .from('profiles')
-        .select()
+        .select('id, display_name')
         .eq('id', userId)
         .maybeSingle();
 

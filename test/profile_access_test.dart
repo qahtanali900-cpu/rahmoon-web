@@ -49,6 +49,7 @@ void main() {
     expect(requests[0].url.queryParameters['select'], 'role');
     expect(requests[0].url.queryParameters['user_id'], 'eq.user-id');
     expect(requests[1].url.path, '/rest/v1/profiles');
+    expect(requests[1].url.queryParameters['select'], 'id,display_name');
     expect(requests[1].url.queryParameters['id'], 'eq.user-id');
   });
 

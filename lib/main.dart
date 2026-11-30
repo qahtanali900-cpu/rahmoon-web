@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_page.dart';
+import 'chat_pages.dart';
 import 'profile_access.dart';
 import 'reset_password_page.dart';
 
@@ -297,7 +298,8 @@ Future<void> main() async {
       await initialization;
     } catch (error) {
       debugPrint('Supabase initialization failed: ${error.runtimeType}');
-      configurationError = 'تعذّر تهيئة الاتصال بالخدمة. تحقق من إعدادات البناء.';
+      configurationError =
+          'تعذّر تهيئة الاتصال بالخدمة. تحقق من إعدادات البناء.';
     }
   }
 
@@ -376,6 +378,7 @@ class _RahmoonAppState extends State<RahmoonApp> {
           : HomePage(
               profileAccess: ProfileAccess(Supabase.instance.client),
               userId: session.user.id,
+              userEmail: session.user.email,
             ),
     );
   }
@@ -432,10 +435,12 @@ class HomePage extends StatefulWidget {
     super.key,
     required this.profileAccess,
     required this.userId,
+    this.userEmail,
   });
 
   final ProfileAccess profileAccess;
   final String userId;
+  final String? userEmail;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -448,7 +453,8 @@ class _HomePageState extends State<HomePage> {
   bool _isLoadingProfileAccess = true;
   String? _profileAccessError;
 
-  final titles = ['المحادثات', 'الحالات', 'الإعدادات'];
+  static const _brandColor = Color(0xFF087E70);
+  static const _pagePadding = EdgeInsets.fromLTRB(20, 20, 20, 24);
 
   @override
   void initState() {
@@ -536,10 +542,7 @@ class _HomePageState extends State<HomePage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    _profileAccessError!,
-                    textAlign: TextAlign.center,
-                  ),
+                  Text(_profileAccessError!, textAlign: TextAlign.center),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
                     onPressed: () => _loadProfileAccess(retry: true),
@@ -554,30 +557,37 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
+    final profile = profileAccessResult!.profile;
+    final displayName = switch (profile['display_name']) {
+      final String value when value.trim().isNotEmpty => value.trim(),
+      _ => null,
+    };
+
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(
           title: Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(titles[selectedIndex]),
+              const Icon(Icons.chat_bubble_rounded, size: 25),
+              const SizedBox(width: 10),
+              const Text('رحمون ويب'),
+              const Spacer(),
               if (profileAccessResult?.isAdmin == true) ...[
-                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                    horizontal: 10,
+                    vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(20),
                   ),
                   child: const Text(
                     'مدير النظام',
                     style: TextStyle(
-                      color: Color(0xFF087E70),
-                      fontSize: 12,
+                      color: Colors.white,
+                      fontSize: 11,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -585,45 +595,238 @@ class _HomePageState extends State<HomePage> {
               ],
             ],
           ),
-          backgroundColor: const Color(0xFF087E70),
+          backgroundColor: _brandColor,
           foregroundColor: Colors.white,
         ),
         body: IndexedStack(
           index: selectedIndex,
           children: [
-            const Center(child: Text('المحادثات ستظهر هنا')),
-            const Center(child: Text('الحالات ستظهر هنا')),
-            Center(
-              child: ElevatedButton.icon(
-                onPressed: () async {
-                  await Supabase.instance.client.auth.signOut();
-                },
-                icon: const Icon(Icons.logout),
-                label: const Text('تسجيل الخروج'),
-              ),
+            _buildChatsPage(context),
+            const _UnavailableFeaturePage(
+              icon: Icons.circle_outlined,
+              title: 'لا توجد حالات بعد',
+              message: 'ميزة الحالات غير متاحة بعد. لن نعرض محتوى تجريبيًا على أنه حقيقي.',
             ),
+            const _UnavailableFeaturePage(
+              icon: Icons.call_outlined,
+              title: 'المكالمات غير متاحة بعد',
+              message: 'ستتوفر المكالمات عند ربط الخدمة. لا توجد سجلات مكالمات حقيقية لعرضها الآن.',
+            ),
+            _buildSettingsPage(displayName),
           ],
         ),
+        floatingActionButton: null,
         bottomNavigationBar: NavigationBar(
           selectedIndex: selectedIndex,
+          backgroundColor: Colors.white,
+          indicatorColor: const Color(0xFFD9F0EA),
           onDestinationSelected: (index) {
             setState(() => selectedIndex = index);
           },
           destinations: const [
             NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline),
-              selectedIcon: Icon(Icons.chat_bubble),
+              icon: Icon(Icons.chat_bubble_outline_rounded),
+              selectedIcon: Icon(Icons.chat_bubble_rounded),
               label: 'المحادثات',
             ),
             NavigationDestination(
-              icon: Icon(Icons.circle_outlined),
+              icon: Icon(Icons.donut_large_outlined),
+              selectedIcon: Icon(Icons.donut_large_rounded),
               label: 'الحالات',
             ),
             NavigationDestination(
+              icon: Icon(Icons.call_outlined),
+              selectedIcon: Icon(Icons.call_rounded),
+              label: 'المكالمات',
+            ),
+            NavigationDestination(
               icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings_rounded),
               label: 'الإعدادات',
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChatsPage(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: Padding(
+          padding: _pagePadding,
+          child: ChatListPage(userId: widget.userId),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSettingsPage(String? displayName) {
+    final email = widget.userEmail?.trim();
+    return ListView(
+      padding: _pagePadding,
+      children: [
+        const Text(
+          'الإعدادات',
+          style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 20),
+        Card(
+          elevation: 0,
+          color: const Color(0xFFF1F5F3),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 29,
+                  backgroundColor: _brandColor,
+                  child: Text(
+                    displayName == null
+                        ? '؟'
+                        : String.fromCharCode(displayName.runes.first),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        displayName ?? 'الملف الشخصي',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        email != null && email.isNotEmpty
+                            ? email
+                            : 'لا يتوفر بريد إلكتروني لهذه الجلسة',
+                        style: TextStyle(
+                          color: Colors.grey.shade700,
+                          fontSize: 13,
+                        ),
+                        textDirection: TextDirection.ltr,
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_left_rounded),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 8),
+          child: Text(
+            'الحساب',
+            style: TextStyle(
+              color: _brandColor,
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: Color(0xFFE6ECE9)),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const ListTile(
+            leading: Icon(Icons.person_outline, color: _brandColor),
+            title: Text('الملف الشخصي'),
+            subtitle: Text('بيانات الملف المتاحة للقراءة فقط'),
+          ),
+        ),
+        const SizedBox(height: 20),
+        FilledButton.icon(
+          onPressed: _signOut,
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFFDEDEC),
+            foregroundColor: const Color(0xFFB3261E),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+          ),
+          icon: const Icon(Icons.logout_rounded),
+          label: const Text('تسجيل الخروج'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _signOut() async {
+    try {
+      await Supabase.instance.client.auth.signOut();
+    } catch (error) {
+      debugPrint('Sign out failed: ${error.runtimeType}');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذّر تسجيل الخروج. حاول مجددًا.')),
+      );
+    }
+  }
+}
+
+class _UnavailableFeaturePage extends StatelessWidget {
+  const _UnavailableFeaturePage({
+    required this.icon,
+    required this.title,
+    required this.message,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Padding(
+          padding: _HomePageState._pagePadding,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 104,
+                height: 104,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE6F4EF),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 48, color: _HomePageState._brandColor),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey.shade700, height: 1.6),
+              ),
+            ],
+          ),
         ),
       ),
     );
