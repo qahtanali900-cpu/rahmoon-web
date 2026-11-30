@@ -558,7 +558,33 @@ class _HomePageState extends State<HomePage> {
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(titles[selectedIndex]),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(titles[selectedIndex]),
+              if (profileAccessResult?.isAdmin == true) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    'مدير النظام',
+                    style: TextStyle(
+                      color: Color(0xFF087E70),
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
           backgroundColor: const Color(0xFF087E70),
           foregroundColor: Colors.white,
         ),

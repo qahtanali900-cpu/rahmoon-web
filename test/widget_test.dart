@@ -187,6 +187,52 @@ void main() {
     expect(find.textContaining('سيبقى الطلب قيد المراجعة'), findsOneWidget);
   });
 
+  testWidgets('shows the system admin badge only for admin users', (
+    WidgetTester tester,
+  ) async {
+    Future<void> expectAdminBadge(bool isAdmin) async {
+      final testClient = _createTestSupabaseClient((request) async {
+        if (request.url.path.endsWith('/user_roles')) {
+          return http.Response(
+            jsonEncode({'role': isAdmin ? 'admin' : 'user'}),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'id': 'user-id', 'display_name': 'Test'}),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: HomePage(
+              profileAccess: ProfileAccess(testClient.client),
+              userId: 'user-id',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('مدير النظام'),
+          isAdmin ? findsOneWidget : findsNothing,
+        );
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _disposeTestSupabaseClient(testClient);
+      }
+    }
+
+    await expectAdminBadge(true);
+    await expectAdminBadge(false);
+  });
+
   testWidgets('ignores a stale profile load after switching A to B to A', (
     WidgetTester tester,
   ) async {
