@@ -450,9 +450,9 @@ void main() {
 
   test('searches profiles without including the current user', () async {
     transport = MockClient((request) async {
-      expect(request.url.path, '/rest/v1/profiles');
-      expect(request.url.queryParameters['id'], 'neq.current-user');
-      expect(request.url.queryParameters['display_name'], 'ilike.%علي%');
+      expect(request.url.path, '/rest/v1/rpc/search_chat_profiles_v1');
+      expect(request.body, contains('p_search_query'));
+      expect(request.body, contains('علي'));
       return _json(request, [
         {'id': 'other-user', 'display_name': 'علي', 'avatar_url': null},
       ]);

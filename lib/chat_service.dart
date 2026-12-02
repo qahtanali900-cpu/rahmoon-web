@@ -263,14 +263,10 @@ class ChatService {
     String userId, {
     String query = '',
   }) async {
-    var request = _client
-        .from('profiles')
-        .select('id, display_name, avatar_url')
-        .neq('id', userId);
-    if (query.trim().isNotEmpty) {
-      request = request.ilike('display_name', '%${query.trim()}%');
-    }
-    final rows = await request.limit(30);
+    final rows = await _client.rpc(
+      'search_chat_profiles_v1',
+      params: {'p_search_query': query.trim()},
+    );
     return [
       for (final row in rows)
         ChatProfile(
